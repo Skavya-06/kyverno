@@ -241,3 +241,44 @@ func TestReconcile_PolicyCachedCondition_StatusWriteRejected(t *testing.T) {
 		})
 	}
 }
+
+// TestReconcile_CompileFailureDropsCachedPolicy verifies that a previously cached mutating policy
+// is removed from the engine cache when its updated version or one of its autogen variants fails
+// to compile, instead of continuing to enforce stale policy contents.
+func TestReconcile_CompileFailureDropsCachedPolicy(t *testing.T) {
+	tests := []struct {
+		name     string
+		invalid  bool
+		compiler compiler.Compiler
+	}{
+		{name: "base policy fails", invalid: true, compiler: compiler.NewCompiler()},
+		{name: "autogen variant fails", compiler: autogenFailingCompiler{compiler.NewCompiler()}},
+	}
+	for _, kind := range mpolKinds {
+		for _, tt := range tests {
+			t.Run(kind.name+"/"+tt.name, func(t *testing.T) {
+				ctx := context.Background()
+				policy := kind.newPolicy()
+				cl := policyCachedTestClient(t, nil, policy)
+				rec := newPolicyCachedReconciler(compiler.NewCompiler(), cl)
+				key := client.ObjectKeyFromObject(policy)
+
+				_, err := rec.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+				require.NoError(t, err)
+				require.NotEmpty(t, rec.Fetch(ctx, false))
+
+				if tt.invalid {
+					got := getMpol(t, cl, key, kind.empty())
+					got.GetSpec().Mutations[0].ApplyConfiguration.Expression = "Object{"
+					require.NoError(t, cl.Update(ctx, got))
+				} else {
+					rec.compiler = tt.compiler
+				}
+
+				_, err = rec.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+				require.Error(t, err)
+				assert.Empty(t, rec.Fetch(ctx, false), "stale policy must not remain cached after a compile failure")
+			})
+		}
+	}
+}

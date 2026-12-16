@@ -113,7 +113,7 @@ func TestReconcile_PolicyCachedCondition(t *testing.T) {
 			rec := newPolicyCachedReconciler(compiler.NewCompiler(), cl)
 			key := client.ObjectKeyFromObject(policy)
 
-			require.NoError(t, reconcileVpol(t, rec, key))
+			require.Error(t, reconcileVpol(t, rec, key))
 			got := getPolicy(t, cl, key, kind.empty())
 			cond := policyCachedCondition(got)
 			require.NotNil(t, cond)
@@ -128,7 +128,7 @@ func TestReconcile_PolicyCachedCondition(t *testing.T) {
 
 			// a second failed compile with the same error doesn't write again
 			rv := got.GetResourceVersion()
-			require.NoError(t, reconcileVpol(t, rec, key))
+			require.Error(t, reconcileVpol(t, rec, key))
 			assert.Equal(t, rv, getPolicy(t, cl, key, kind.empty()).GetResourceVersion())
 
 			// fixing the policy sets the condition back to True
@@ -151,12 +151,13 @@ func TestReconcile_PolicyCachedCondition(t *testing.T) {
 // option is off.
 func TestReconcile_PolicyCachedCondition_NoWrite(t *testing.T) {
 	tests := []struct {
-		name   string
-		expr   string
-		option bool
+		name    string
+		expr    string
+		option  bool
+		wantErr bool
 	}{
 		{name: "compiles", expr: "true", option: true},
-		{name: "fails without option", expr: "object.(", option: false},
+		{name: "fails without option", expr: "object.(", option: false, wantErr: true},
 	}
 	for _, kind := range policyKinds {
 		for _, tt := range tests {
@@ -169,7 +170,11 @@ func TestReconcile_PolicyCachedCondition_NoWrite(t *testing.T) {
 				}
 				key := client.ObjectKeyFromObject(policy)
 				rv := getPolicy(t, cl, key, kind.empty()).GetResourceVersion()
-				require.NoError(t, reconcileVpol(t, rec, key))
+				if tt.wantErr {
+					require.Error(t, reconcileVpol(t, rec, key))
+				} else {
+					require.NoError(t, reconcileVpol(t, rec, key))
+				}
 				got := getPolicy(t, cl, key, kind.empty())
 				assert.Equal(t, rv, got.GetResourceVersion())
 				assert.Nil(t, policyCachedCondition(got))
@@ -198,7 +203,7 @@ func TestReconcile_PolicyCachedCondition_Generated(t *testing.T) {
 			rec := newPolicyCachedReconciler(compiler.NewCompiler(), cl)
 			key := client.ObjectKeyFromObject(policy)
 
-			require.NoError(t, reconcileVpol(t, rec, key))
+			require.Error(t, reconcileVpol(t, rec, key))
 			got := getPolicy(t, cl, key, kind.empty())
 			got.GetStatus().Generated = true
 			require.NoError(t, cl.Status().Update(ctx, got))
@@ -238,7 +243,7 @@ func TestReconcile_PolicyCachedCondition_OtherController(t *testing.T) {
 			rec := newPolicyCachedReconciler(compiler.NewCompiler(), cl)
 			key := client.ObjectKeyFromObject(policy)
 
-			require.NoError(t, reconcileVpol(t, rec, key))
+			require.Error(t, reconcileVpol(t, rec, key))
 			require.Equal(t, 1, writes)
 			got := getPolicy(t, cl, key, kind.empty())
 			got.GetValidatingPolicySpec().EvaluationConfiguration.Mode = "Envoy"
@@ -277,7 +282,7 @@ func TestReconcile_PolicyCachedCondition_AutogenFailure(t *testing.T) {
 	rec := newPolicyCachedReconciler(autogenFailingCompiler{compiler.NewCompiler()}, cl)
 	key := client.ObjectKeyFromObject(policy)
 
-	require.NoError(t, reconcileVpol(t, rec, key))
+	require.Error(t, reconcileVpol(t, rec, key))
 	got := getPolicy(t, cl, key, &policiesv1beta1.ValidatingPolicy{})
 	cond := policyCachedCondition(got)
 	require.NotNil(t, cond)
@@ -315,10 +320,52 @@ func TestReconcile_PolicyCachedCondition_StatusWriteRejected(t *testing.T) {
 			err := reconcileVpol(t, rec, client.ObjectKeyFromObject(policy))
 			require.ErrorIs(t, err, errStatusWriteRejected)
 			if tt.wantFetched == nil {
+				assert.ErrorContains(t, err, "object.(")
 				assert.Empty(t, fetchedNames(t, rec))
 			} else {
 				assert.Equal(t, tt.wantFetched, fetchedNames(t, rec))
 			}
 		})
 	}
+}
+
+// TestReconcile_CompileFailureDropsCachedPolicy verifies that a previously cached policy is
+// removed from the engine cache when its updated version fails to compile, instead of the engine
+// continuing to enforce stale policy contents.
+func TestReconcile_CompileFailureDropsCachedPolicy(t *testing.T) {
+	for _, kind := range policyKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			ctx := context.Background()
+			policy := kind.newPolicy("true")
+			cl := policyCachedTestClient(t, nil, policy)
+			rec := newPolicyCachedReconciler(compiler.NewCompiler(), cl)
+			key := client.ObjectKeyFromObject(policy)
+
+			require.NoError(t, reconcileVpol(t, rec, key))
+			require.Equal(t, []string{policy.GetName()}, fetchedNames(t, rec))
+
+			got := getPolicy(t, cl, key, kind.empty())
+			*got.GetValidatingPolicySpec() = jsonPolicySpec("object.(")
+			require.NoError(t, cl.Update(ctx, got))
+
+			require.Error(t, reconcileVpol(t, rec, key))
+			assert.Empty(t, fetchedNames(t, rec), "stale policy must not remain cached after a compile failure")
+		})
+	}
+}
+
+// TestReconcile_AutogenCompileFailureDropsCachedPolicy verifies that the base policy and its
+// previously cached autogen variants are all removed when an autogen variant fails to compile.
+func TestReconcile_AutogenCompileFailureDropsCachedPolicy(t *testing.T) {
+	policy := disallowLatestTagPolicy()
+	cl := policyCachedTestClient(t, nil, policy)
+	rec := newPolicyCachedReconciler(compiler.NewCompiler(), cl)
+	key := client.ObjectKeyFromObject(policy)
+
+	require.NoError(t, reconcileVpol(t, rec, key))
+	require.NotEmpty(t, fetchedNames(t, rec))
+
+	rec.compiler = autogenFailingCompiler{compiler.NewCompiler()}
+	require.Error(t, reconcileVpol(t, rec, key))
+	assert.Empty(t, fetchedNames(t, rec), "stale base and autogen policies must not remain cached after a compile failure")
 }

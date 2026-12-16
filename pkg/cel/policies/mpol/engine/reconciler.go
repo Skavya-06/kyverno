@@ -119,7 +119,7 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 	compiled, errs := r.compiler.Compile(policy, exceptions)
 	if len(errs) > 0 {
-		return ctrl.Result{}, r.compileFailed(ctx, policy, errs.ToAggregate())
+		return ctrl.Result{}, r.compileFailed(ctx, req.NamespacedName, policy, errs.ToAggregate())
 	}
 	policies := []Policy{{
 		Policy:         policy,
@@ -142,7 +142,7 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			}
 			compiled, errs := r.compiler.Compile(autogenPolicy, rewrittenExceptions)
 			if len(errs) > 0 {
-				return ctrl.Result{}, r.compileFailed(ctx, policy, errs.ToAggregate())
+				return ctrl.Result{}, r.compileFailed(ctx, req.NamespacedName, policy, errs.ToAggregate())
 			}
 			policies = append(policies, Policy{
 				Policy:         autogenPolicy,
@@ -158,9 +158,13 @@ func (r *reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	return ctrl.Result{}, r.recordCompileResult(ctx, policy, nil)
 }
 
-// compileFailed records a compile error in the PolicyCached condition of the policy and returns
-// the compile error, so the policy is requeued with backoff.
-func (r *reconciler) compileFailed(ctx context.Context, policy policiesv1beta1.MutatingPolicyLike, compileErr error) error {
+// compileFailed drops the policy from the engine cache, records the compile error in the
+// PolicyCached condition of the policy, and returns the compile error, so the policy is requeued
+// with backoff.
+func (r *reconciler) compileFailed(ctx context.Context, key client.ObjectKey, policy policiesv1beta1.MutatingPolicyLike, compileErr error) error {
+	r.lock.Lock()
+	delete(r.policies, key.String())
+	r.lock.Unlock()
 	if err := r.recordCompileResult(ctx, policy, compileErr); err != nil {
 		return utilerrors.NewAggregate([]error{compileErr, err})
 	}
