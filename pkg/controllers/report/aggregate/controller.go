@@ -47,11 +47,12 @@ import (
 
 const (
 	// Workers is the number of workers for this controller
-	Workers        = 10
-	ControllerName = "aggregate-report-controller"
-	maxRetries     = 10
-	enqueueDelay   = 10 * time.Second
-	deletionGrace  = time.Minute * 2
+	Workers                          = 10
+	ControllerName                   = "aggregate-report-controller"
+	maxRetries                       = 10
+	enqueueDelay                     = 10 * time.Second
+	deletionGrace                    = time.Minute * 2
+	reportPolicyCacheCleanupInterval = 10 * time.Second
 )
 
 const resourceUIDIndex = "resourceUID"
@@ -163,42 +164,6 @@ func NewController(
 	selector := labels.SelectorFromSet(labels.Set{
 		kyverno.LabelAppManagedBy: kyverno.ValueKyvernoApp,
 	})
-
-	// Background cleanup goroutine removes cache entries for deleted reports every 10 seconds.
-	go func() {
-		for {
-			time.Sleep(time.Second * 10)
-			// List all existing reports to identify which ones still exist
-			reports, err := polrInformer.Lister().List(selector)
-			if err != nil {
-				logger.Error(err, "failed to list reports to clear the policy cache")
-				continue
-			}
-			clusterReports, err := cpolrInformer.Lister().List(selector)
-			if err != nil {
-				logger.Error(err, "failed to list cluster reports to clear the policy cache")
-				continue
-			}
-			// Build set of existing report UUIDs
-			reportsMap := make(map[string]struct{})
-			for _, r := range reports {
-				reportMeta := r.(*metav1.PartialObjectMetadata)
-				reportsMap[string(reportMeta.GetUID())] = struct{}{}
-			}
-			for _, cr := range clusterReports {
-				reportMeta := cr.(*metav1.PartialObjectMetadata)
-				reportsMap[string(reportMeta.GetUID())] = struct{}{}
-			}
-			// Remove cache entries for deleted reports
-			cacheMu.Lock()
-			for reportUID := range reportUUIDToPolicyCache {
-				if _, ok := reportsMap[reportUID]; !ok {
-					delete(reportUUIDToPolicyCache, reportUID)
-				}
-			}
-			cacheMu.Unlock()
-		}
-	}()
 
 	c := controller{
 		client:                  client,
@@ -499,12 +464,57 @@ func (c *controller) Run(ctx context.Context, workers int) {
 	}
 	var group wait.Group
 	group.StartWithContext(ctx, func(ctx context.Context) {
+		ticker := time.NewTicker(reportPolicyCacheCleanupInterval)
+		defer ticker.Stop()
+		c.runPolicyCacheCleanup(ctx, ticker.C)
+	})
+	group.StartWithContext(ctx, func(ctx context.Context) {
 		controllerutils.Run(ctx, logger, ControllerName, time.Second, c.frontQueue, workers, maxRetries, c.frontReconcile)
 	})
 	group.StartWithContext(ctx, func(ctx context.Context) {
 		controllerutils.Run(ctx, logger, ControllerName, time.Second, c.backQueue, workers, maxRetries, c.backReconcile)
 	})
 	group.Wait()
+}
+
+func (c *controller) runPolicyCacheCleanup(ctx context.Context, ticks <-chan time.Time) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+			c.prunePolicyCache()
+		}
+	}
+}
+
+func (c *controller) prunePolicyCache() {
+	reports, err := c.polrLister.List(c.managedSelector)
+	if err != nil {
+		logger.Error(err, "failed to list reports to clear the policy cache")
+		return
+	}
+	clusterReports, err := c.cpolrLister.List(c.managedSelector)
+	if err != nil {
+		logger.Error(err, "failed to list cluster reports to clear the policy cache")
+		return
+	}
+	reportsMap := make(map[string]struct{})
+	for _, r := range reports {
+		reportMeta := r.(*metav1.PartialObjectMetadata)
+		reportsMap[string(reportMeta.GetUID())] = struct{}{}
+	}
+	for _, cr := range clusterReports {
+		reportMeta := cr.(*metav1.PartialObjectMetadata)
+		reportsMap[string(reportMeta.GetUID())] = struct{}{}
+	}
+	c.cacheMu.Lock()
+	for reportUID := range c.reportUUIDToPolicyCache {
+		if _, ok := reportsMap[reportUID]; !ok {
+			delete(c.reportUUIDToPolicyCache, reportUID)
+		}
+	}
+	c.cacheMu.Unlock()
 }
 
 func (c *controller) createVapMap() (sets.Set[string], error) {
