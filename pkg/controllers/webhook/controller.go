@@ -895,14 +895,14 @@ func (c *controller) buildDefaultResourceMutatingWebhookConfiguration(_ context.
 // buildResourceMutatingWebhookConfigurationWithPolicies builds the resource mutating
 // configuration and returns the policies it covers, so the caller can record them once
 // the configuration is stored.
-func (c *controller) buildResourceMutatingWebhookConfigurationWithPolicies(_ context.Context, cfg config.Configuration, caBundle []byte) (*admissionregistrationv1.MutatingWebhookConfiguration, []engineapi.GenericPolicy, error) {
+func (c *controller) buildResourceMutatingWebhookConfigurationWithPolicies(ctx context.Context, cfg config.Configuration, caBundle []byte) (*admissionregistrationv1.MutatingWebhookConfiguration, []engineapi.GenericPolicy, error) {
 	result := &admissionregistrationv1.MutatingWebhookConfiguration{
 		ObjectMeta: objectMeta(config.MutatingWebhookConfigurationName, cfg.GetWebhookAnnotations(), cfg.GetWebhookLabels(), c.buildOwner()...),
 		Webhooks:   []admissionregistrationv1.MutatingWebhook{},
 	}
 
 	var errs []error
-	policies, err := c.buildForJSONPoliciesMutation(cfg, caBundle, result)
+	policies, err := c.buildForJSONPoliciesMutation(ctx, cfg, caBundle, result)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("failed to build webhook rules for imageverificationpolicies: %v", err))
 	}
@@ -916,7 +916,7 @@ func (c *controller) buildResourceMutatingWebhookConfigurationWithPolicies(_ con
 	return result, policies, multierr.Combine(errs...)
 }
 
-func (c *controller) buildForJSONPoliciesMutation(cfg config.Configuration, caBundle []byte, result *admissionregistrationv1.MutatingWebhookConfiguration) ([]engineapi.GenericPolicy, error) {
+func (c *controller) buildForJSONPoliciesMutation(ctx context.Context, cfg config.Configuration, caBundle []byte, result *admissionregistrationv1.MutatingWebhookConfiguration) ([]engineapi.GenericPolicy, error) {
 	if !c.watchdogCheck() {
 		return nil, nil
 	}
@@ -926,7 +926,7 @@ func (c *controller) buildForJSONPoliciesMutation(cfg config.Configuration, caBu
 		return nil, err
 	}
 
-	validate := buildWebhookRules(cfg,
+	validate := buildWebhookRules(ctx, cfg,
 		c.server,
 		config.MutatingPolicyWebhookName,
 		"/mpol",
@@ -940,7 +940,7 @@ func (c *controller) buildForJSONPoliciesMutation(cfg config.Configuration, caBu
 		return nil, err
 	}
 
-	validate = append(validate, buildWebhookRules(cfg,
+	validate = append(validate, buildWebhookRules(ctx, cfg,
 		c.server,
 		config.NamespacedMutatingPolicyWebhookName,
 		"/nmpol",
@@ -957,7 +957,7 @@ func (c *controller) buildForJSONPoliciesMutation(cfg config.Configuration, caBu
 		return nil, err
 	}
 
-	validate = append(validate, buildWebhookRules(cfg,
+	validate = append(validate, buildWebhookRules(ctx, cfg,
 		c.server,
 		config.ImageValidatingPolicyMutateWebhookName,
 		"/ivpol/mutate",
@@ -971,7 +971,7 @@ func (c *controller) buildForJSONPoliciesMutation(cfg config.Configuration, caBu
 		return nil, err
 	}
 
-	validate = append(validate, buildWebhookRules(cfg,
+	validate = append(validate, buildWebhookRules(ctx, cfg,
 		c.server,
 		config.NamespacedImageValidatingPolicyMutateWebhookName,
 		"/nivpol/mutate",
@@ -1035,7 +1035,7 @@ func (c *controller) buildResourceValidatingWebhookConfigurationWithPolicies(ctx
 	}
 
 	var errs []error
-	policies, err := c.buildForJSONPoliciesValidation(cfg, caBundle, webhookConfig)
+	policies, err := c.buildForJSONPoliciesValidation(ctx, cfg, caBundle, webhookConfig)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("failed to build webhook rules for validatingpolicies: %v", err))
 	}
@@ -1054,7 +1054,7 @@ func (c *controller) buildResourceValidatingWebhookConfigurationWithPolicies(ctx
 	return webhookConfig, policies, multierr.Combine(errs...)
 }
 
-func (c *controller) buildForJSONPoliciesValidation(cfg config.Configuration, caBundle []byte, result *admissionregistrationv1.ValidatingWebhookConfiguration) ([]engineapi.GenericPolicy, error) {
+func (c *controller) buildForJSONPoliciesValidation(ctx context.Context, cfg config.Configuration, caBundle []byte, result *admissionregistrationv1.ValidatingWebhookConfiguration) ([]engineapi.GenericPolicy, error) {
 	if !c.watchdogCheck() {
 		return nil, nil
 	}
@@ -1063,7 +1063,7 @@ func (c *controller) buildForJSONPoliciesValidation(cfg config.Configuration, ca
 	if err != nil {
 		return nil, err
 	}
-	vpolWebhooks := buildWebhookRules(cfg,
+	vpolWebhooks := buildWebhookRules(ctx, cfg,
 		c.server,
 		config.ValidatingPolicyWebhookName,
 		"/vpol",
@@ -1081,7 +1081,7 @@ func (c *controller) buildForJSONPoliciesValidation(cfg config.Configuration, ca
 	if err != nil {
 		return nil, err
 	}
-	nvpolWebhooks := buildWebhookRules(cfg,
+	nvpolWebhooks := buildWebhookRules(ctx, cfg,
 		c.server,
 		config.NamespacedValidatingPolicyWebhookName,
 		"/nvpol",
@@ -1099,7 +1099,7 @@ func (c *controller) buildForJSONPoliciesValidation(cfg config.Configuration, ca
 	if err != nil {
 		return nil, err
 	}
-	gpolWebhooks := buildWebhookRules(cfg,
+	gpolWebhooks := buildWebhookRules(ctx, cfg,
 		c.server,
 		config.GeneratingPolicyWebhookName,
 		"/gpol",
@@ -1117,7 +1117,7 @@ func (c *controller) buildForJSONPoliciesValidation(cfg config.Configuration, ca
 	if err != nil {
 		return nil, err
 	}
-	ngpolWebhooks := buildWebhookRules(cfg,
+	ngpolWebhooks := buildWebhookRules(ctx, cfg,
 		c.server,
 		config.NamespacedGeneratingPolicyWebhookName,
 		"/ngpol",
@@ -1135,7 +1135,7 @@ func (c *controller) buildForJSONPoliciesValidation(cfg config.Configuration, ca
 	if err != nil {
 		return nil, err
 	}
-	ivpolWebhooks := buildWebhookRules(cfg,
+	ivpolWebhooks := buildWebhookRules(ctx, cfg,
 		c.server,
 		config.ImageValidatingPolicyValidateWebhookName,
 		"/ivpol/validate",
@@ -1153,7 +1153,7 @@ func (c *controller) buildForJSONPoliciesValidation(cfg config.Configuration, ca
 	if err != nil {
 		return nil, err
 	}
-	nivpolWebhooks := buildWebhookRules(cfg,
+	nivpolWebhooks := buildWebhookRules(ctx, cfg,
 		c.server,
 		config.NamespacedImageValidatingPolicyValidateWebhookName,
 		"/nivpol/validate",

@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -110,6 +111,7 @@ func TestWebhookScopeMinimizedWhenAutogenVAPGenerated(t *testing.T) {
 			require.NoError(t, err)
 
 			webhooks := buildWebhookRules(
+				context.Background(),
 				config.NewDefaultConfiguration(false),
 				"",
 				"kyverno-resource-validating-webhook-cfg",

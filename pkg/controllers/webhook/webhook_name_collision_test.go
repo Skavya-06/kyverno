@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -42,6 +43,7 @@ func TestBuildWebhookRules_FineGrainedNamespacedNamesDoNotCollide(t *testing.T) 
 		})
 	}
 	webhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"", config.NamespacedValidatingPolicyWebhookName, "/nvpol", 0, nil,
 		[]engineapi.GenericPolicy{nvpol("a", "b-c"), nvpol("a-b", "c")},
@@ -89,6 +91,7 @@ func TestBuildWebhookRules_ShortenedNameCannotBeClaimedByAnotherPolicy(t *testin
 	require.Equal(t, shortened, generateName(base, extractGenericPolicy(claimant)))
 
 	webhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"", config.NamespacedValidatingPolicyWebhookName, "/nvpol", 0, nil,
 		[]engineapi.GenericPolicy{long, claimant},

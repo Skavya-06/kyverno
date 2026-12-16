@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,7 @@ func TestBuildForJSONPoliciesMutationPreservesWebhookConfiguration(t *testing.T)
 	}
 	result := &admissionregistrationv1.MutatingWebhookConfiguration{}
 	_, err := c.buildForJSONPoliciesMutation(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		nil,
 		result,
@@ -132,7 +134,7 @@ func TestBuildForJSONPoliciesMutationKeepsImageVerificationWebhooksOnDefaultRein
 		celExpressionCache: NewExpressionCache(),
 	}
 	result := &admissionregistrationv1.MutatingWebhookConfiguration{}
-	_, err := c.buildForJSONPoliciesMutation(config.NewDefaultConfiguration(false), nil, result)
+	_, err := c.buildForJSONPoliciesMutation(context.Background(), config.NewDefaultConfiguration(false), nil, result)
 	require.NoError(t, err)
 
 	var mpolWebhook, ivpolWebhook *admissionregistrationv1.MutatingWebhook

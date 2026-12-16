@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +49,7 @@ func TestBuildWebhookRulesFineGrainedNamespacedImagePolicyAutogen(t *testing.T) 
 	cache.AddPolicyExpressions(policy.GetMatchConditions())
 
 	webhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"",
 		config.NamespacedImageValidatingPolicyValidateWebhookName,
@@ -119,7 +121,7 @@ func TestBuildForJSONPoliciesValidationSortsAndDeduplicatesNamespacedImagePolicy
 	}
 
 	result := &admissionregistrationv1.ValidatingWebhookConfiguration{}
-	_, err := c.buildForJSONPoliciesValidation(config.NewDefaultConfiguration(false), nil, result)
+	_, err := c.buildForJSONPoliciesValidation(context.Background(), config.NewDefaultConfiguration(false), nil, result)
 	require.NoError(t, err)
 
 	var rules []admissionregistrationv1.RuleWithOperations

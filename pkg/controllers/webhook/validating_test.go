@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -323,6 +324,7 @@ func TestBuildWebhookRules_ValidatingPolicy(t *testing.T) {
 				expressionCache.AddPolicyExpressions(vpol.GetMatchConditions())
 			}
 			webhooks := buildWebhookRules(
+				context.Background(),
 				config.NewDefaultConfiguration(false),
 				"",
 				config.ValidatingPolicyWebhookName,
@@ -451,6 +453,7 @@ func TestBuildWebhookRules_NamespacedValidatingPolicy(t *testing.T) {
 				expressionCache.AddPolicyExpressions(nvpol.GetMatchConditions())
 			}
 			webhooks := buildWebhookRules(
+				context.Background(),
 				config.NewDefaultConfiguration(false),
 				"",
 				config.NamespacedValidatingPolicyWebhookName,
@@ -516,6 +519,7 @@ func TestBuildWebhookRules_FineGrained_DeterministicOrdering(t *testing.T) {
 			cache.AddPolicyExpressions(extractGenericPolicy(p).GetMatchConditions())
 		}
 		return buildWebhookRules(
+			context.Background(),
 			config.NewDefaultConfiguration(false),
 			"", webhookName, queryPath,
 			0, nil, generic, cache,
@@ -772,6 +776,7 @@ func TestBuildWebhookRules_ImageValidatingPolicy(t *testing.T) {
 				expressionCache.AddPolicyExpressions(ivpol.GetMatchConditions())
 			}
 			webhooks := buildWebhookRules(
+				context.Background(),
 				config.NewDefaultConfiguration(false),
 				"",
 				config.ImageValidatingPolicyValidateWebhookName,
@@ -856,6 +861,7 @@ func TestBuildWebhookRules_ImageValidatingPolicy_EphemeralContainers(t *testing.
 		ivpols := []engineapi.GenericPolicy{engineapi.NewImageValidatingPolicy(ivpol)}
 		expressionCache.AddPolicyExpressions(ivpol.GetMatchConditions())
 		webhooks := buildWebhookRules(
+			context.Background(),
 			config.NewDefaultConfiguration(false),
 			"",
 			config.ImageValidatingPolicyValidateWebhookName,
@@ -1035,6 +1041,7 @@ func TestBuildWebhookRules_GeneratingPolicyWebhookNamesDoNotCollide(t *testing.T
 
 	expressionCache := NewExpressionCache()
 	gpolWebhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"",
 		config.GeneratingPolicyWebhookName,
@@ -1045,6 +1052,7 @@ func TestBuildWebhookRules_GeneratingPolicyWebhookNamesDoNotCollide(t *testing.T
 		expressionCache,
 	)
 	ngpolWebhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"",
 		config.NamespacedGeneratingPolicyWebhookName,
@@ -1131,6 +1139,7 @@ func TestBuildWebhookRules_GeneratingPolicyMatchConditionsOnlyFilterCreate(t *te
 			expressionCache := NewExpressionCache()
 			expressionCache.AddPolicyExpressions(gpol.GetMatchConditions())
 			webhooks := buildWebhookRules(
+				context.Background(),
 				config.NewDefaultConfiguration(false),
 				"",
 				config.GeneratingPolicyWebhookName,
@@ -1194,6 +1203,7 @@ func TestBuildWebhookRules_GeneratingPolicy_Autogen_TrailingComment(t *testing.T
 			expressionCache := NewExpressionCache()
 			expressionCache.AddPolicyExpressions(gpol.GetMatchConditions())
 			webhooks := buildWebhookRules(
+				context.Background(),
 				config.NewDefaultConfiguration(false),
 				"",
 				config.GeneratingPolicyWebhookName,
@@ -1274,9 +1284,9 @@ func TestBuildWebhookRules_MutatingPolicyWebhookNamesDoNotCollide(t *testing.T) 
 	expressionCache := NewExpressionCache()
 	cfg := config.NewDefaultConfiguration(false)
 
-	mpolWebhooks := buildWebhookRules(cfg, "", config.MutatingPolicyWebhookName, "/mpol", 0, nil,
+	mpolWebhooks := buildWebhookRules(context.Background(), cfg, "", config.MutatingPolicyWebhookName, "/mpol", 0, nil,
 		[]engineapi.GenericPolicy{engineapi.NewMutatingPolicy(mpol)}, expressionCache)
-	nmpolWebhooks := buildWebhookRules(cfg, "", config.NamespacedMutatingPolicyWebhookName, "/nmpol", 0, nil,
+	nmpolWebhooks := buildWebhookRules(context.Background(), cfg, "", config.NamespacedMutatingPolicyWebhookName, "/nmpol", 0, nil,
 		[]engineapi.GenericPolicy{engineapi.NewNamespacedMutatingPolicy(nmpol)}, expressionCache)
 
 	assert.Len(t, mpolWebhooks, 1)
@@ -1369,6 +1379,7 @@ func TestBuildWebhookRules_MutatingPolicyBuiltInVersionPrecondition(t *testing.T
 			expressionCache := NewExpressionCache()
 			expressionCache.AddPolicyExpressions(mpol.Spec.MatchConditions)
 			webhooks := buildWebhookRules(
+				context.Background(),
 				config.NewDefaultConfiguration(false),
 				"", config.MutatingPolicyWebhookName, "/mpol",
 				0, nil,
@@ -1475,6 +1486,7 @@ func TestBuildWebhookRules_NamespacedPoliciesInDifferentNamespaces(t *testing.T)
 	})
 
 	webhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"", config.NamespacedValidatingPolicyWebhookName, "/nvpol", 0, nil,
 		[]engineapi.GenericPolicy{teamA, teamB},
@@ -1531,6 +1543,7 @@ func TestBuildWebhookRules_PoliciesWithDifferentSelectorsGetSeparateWebhooks(t *
 	}
 
 	webhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"",
 		config.ValidatingPolicyWebhookName,
@@ -1590,6 +1603,7 @@ func TestBuildWebhookRules_PoliciesSharingSelectorsShareAWebhook(t *testing.T) {
 	}
 
 	webhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"",
 		config.ValidatingPolicyWebhookName,
@@ -1641,6 +1655,7 @@ func TestBuildWebhookRules_NamespacedPoliciesInSameNamespaceShareAWebhook(t *tes
 	}
 
 	webhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"",
 		config.NamespacedValidatingPolicyWebhookName,
@@ -1738,7 +1753,7 @@ func TestBuildForJSONPolicies_ImageValidatingPolicyWebhookNamesDoNotCollide(t *t
 	cfg := config.NewDefaultConfiguration(false)
 
 	validating := &admissionregistrationv1.ValidatingWebhookConfiguration{}
-	_, err := c.buildForJSONPoliciesValidation(cfg, nil, validating)
+	_, err := c.buildForJSONPoliciesValidation(context.Background(), cfg, nil, validating)
 	assert.NoError(t, err)
 	var validatingNames []string
 	for _, w := range validating.Webhooks {
@@ -1750,7 +1765,7 @@ func TestBuildForJSONPolicies_ImageValidatingPolicyWebhookNamesDoNotCollide(t *t
 	}, validatingNames)
 
 	mutating := &admissionregistrationv1.MutatingWebhookConfiguration{}
-	_, err = c.buildForJSONPoliciesMutation(cfg, nil, mutating)
+	_, err = c.buildForJSONPoliciesMutation(context.Background(), cfg, nil, mutating)
 	assert.NoError(t, err)
 	var mutatingNames []string
 	for _, w := range mutating.Webhooks {
@@ -1807,6 +1822,7 @@ func TestBuildWebhookRules_FineGrained_SharedCollisionTracking(t *testing.T) {
 	expressionCache := NewExpressionCache()
 	expressionCache.AddPolicyExpressions(vpol.GetMatchConditions())
 	webhooks := buildWebhookRules(
+		context.Background(),
 		config.NewDefaultConfiguration(false),
 		"",
 		config.ValidatingPolicyWebhookName,
