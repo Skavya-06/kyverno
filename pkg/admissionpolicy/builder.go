@@ -49,6 +49,8 @@ func BuildValidatingAdmissionPolicy(
 			usedNames[mc.Name] = true
 		}
 		// convert celexceptions if exist
+		allowedImages := []string{}
+		allowedValues := []string{}
 		for _, exception := range exceptions {
 			if celpolex := exception.AsCELException(); celpolex != nil {
 				if mc := exceptionExclusionCondition(celpolex); mc != nil {
@@ -58,34 +60,61 @@ func BuildValidatingAdmissionPolicy(
 					mc.Name = allocateConditionName(usedNames, mc.Name)
 					matchConditions = append(matchConditions, *mc)
 				}
-				if len(celpolex.Spec.Images) > 0 {
-					expression, err := celStringListLiteral(celpolex.Spec.Images)
-					if err != nil {
-						return err
-					}
-					variables = append(variables, admissionregistrationv1.Variable{
-						Name:       "allowedImages",
-						Expression: expression,
-					})
-				}
-				if len(celpolex.Spec.AllowedValues) > 0 {
-					expression, err := celStringListLiteral(celpolex.Spec.AllowedValues)
-					if err != nil {
-						return err
-					}
-					variables = append(variables, admissionregistrationv1.Variable{
-						Name:       "allowedValues",
-						Expression: expression,
-					})
-				}
+				allowedImages = append(allowedImages, celpolex.Spec.Images...)
+				allowedValues = append(allowedValues, celpolex.Spec.AllowedValues...)
 			}
 		}
 		replacements := map[string]string{
 			"exceptions.allowedImages": "variables.allowedImages",
 			"exceptions.allowedValues": "variables.allowedValues",
 		}
+		usesAllowedImages := false
+		usesAllowedValues := false
+		rewrite := func(expression string) string {
+			if strings.Contains(expression, "exceptions.allowedImages") {
+				usesAllowedImages = true
+			}
+			if strings.Contains(expression, "exceptions.allowedValues") {
+				usesAllowedValues = true
+			}
+			return replaceExpressions(expression, replacements)
+		}
+		for i := range variables {
+			variables[i].Expression = rewrite(variables[i].Expression)
+		}
+		for i := range matchConditions {
+			matchConditions[i].Expression = rewrite(matchConditions[i].Expression)
+		}
 		for i := range validations {
-			validations[i].Expression = replaceExpressions(validations[i].Expression, replacements)
+			validations[i].Expression = rewrite(validations[i].Expression)
+			validations[i].MessageExpression = rewrite(validations[i].MessageExpression)
+		}
+		for i := range auditAnnotations {
+			auditAnnotations[i].ValueExpression = rewrite(auditAnnotations[i].ValueExpression)
+		}
+		var exceptionVariables []admissionregistrationv1.Variable
+		if usesAllowedImages || len(allowedImages) > 0 {
+			expression, err := celStringListLiteral(allowedImages)
+			if err != nil {
+				return err
+			}
+			exceptionVariables = append(exceptionVariables, admissionregistrationv1.Variable{
+				Name:       "allowedImages",
+				Expression: expression,
+			})
+		}
+		if usesAllowedValues || len(allowedValues) > 0 {
+			expression, err := celStringListLiteral(allowedValues)
+			if err != nil {
+				return err
+			}
+			exceptionVariables = append(exceptionVariables, admissionregistrationv1.Variable{
+				Name:       "allowedValues",
+				Expression: expression,
+			})
+		}
+		if len(exceptionVariables) > 0 {
+			variables = append(exceptionVariables, variables...)
 		}
 	}
 

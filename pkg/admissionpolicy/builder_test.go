@@ -952,6 +952,120 @@ func TestBuildValidatingAdmissionPolicy_DoesNotWriteIntoSourceSliceCapacity(t *t
 		"append must not write into the source policy's backing array")
 }
 
+func TestBuildValidatingAdmissionPolicy_DeclaresEmptyExceptionVariables(t *testing.T) {
+	t.Parallel()
+	vpol := &policiesv1beta1.ValidatingPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "deny-privileged", UID: "vpol-uid"},
+		Spec: policiesv1beta1.ValidatingPolicySpec{
+			MatchConstraints: &admissionregistrationv1.MatchResources{},
+			Validations: []admissionregistrationv1.Validation{
+				{Expression: "object.spec.containers.all(c, c.image in exceptions.allowedImages)"},
+				{Expression: "'x' in exceptions.allowedValues"},
+			},
+		},
+	}
+	vap := &admissionregistrationv1.ValidatingAdmissionPolicy{ObjectMeta: metav1.ObjectMeta{Name: "vpol-deny-privileged"}}
+
+	require.NoError(t, BuildValidatingAdmissionPolicy(nil, vap, engineapi.NewValidatingPolicy(vpol), nil))
+
+	assert.Equal(t, []admissionregistrationv1.Variable{
+		{Name: "allowedImages", Expression: "[]"},
+		{Name: "allowedValues", Expression: "[]"},
+	}, vap.Spec.Variables)
+	require.Len(t, vap.Spec.Validations, 2)
+	assert.Equal(t, "object.spec.containers.all(c, c.image in variables.allowedImages)", vap.Spec.Validations[0].Expression)
+	assert.Equal(t, "'x' in variables.allowedValues", vap.Spec.Validations[1].Expression)
+}
+
+func TestBuildValidatingAdmissionPolicy_CollectsExceptionValuesIntoOneVariable(t *testing.T) {
+	t.Parallel()
+	vpol := &policiesv1beta1.ValidatingPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "deny-privileged", UID: "vpol-uid"},
+		Spec: policiesv1beta1.ValidatingPolicySpec{
+			MatchConstraints: &admissionregistrationv1.MatchResources{},
+			Validations: []admissionregistrationv1.Validation{
+				{
+					Expression:        "object.spec.containers.all(c, c.image in exceptions.allowedImages)",
+					MessageExpression: "'value ' + string('x' in exceptions.allowedValues)",
+				},
+			},
+		},
+	}
+	exceptions := []engineapi.GenericException{
+		engineapi.NewCELPolicyException(&policiesv1beta1.PolicyException{
+			ObjectMeta: metav1.ObjectMeta{Name: "allow-a"},
+			Spec: policiesv1beta1.PolicyExceptionSpec{
+				Images:        []string{"nginx", "redis"},
+				AllowedValues: []string{"A"},
+			},
+		}),
+		engineapi.NewCELPolicyException(&policiesv1beta1.PolicyException{
+			ObjectMeta: metav1.ObjectMeta{Name: "allow-b"},
+			Spec: policiesv1beta1.PolicyExceptionSpec{
+				Images:        []string{"busybox"},
+				AllowedValues: []string{"B"},
+			},
+		}),
+	}
+	vap := &admissionregistrationv1.ValidatingAdmissionPolicy{ObjectMeta: metav1.ObjectMeta{Name: "vpol-deny-privileged"}}
+
+	require.NoError(t, BuildValidatingAdmissionPolicy(nil, vap, engineapi.NewValidatingPolicy(vpol), exceptions))
+
+	assert.Equal(t, []admissionregistrationv1.Variable{
+		{Name: "allowedImages", Expression: `["nginx","redis","busybox"]`},
+		{Name: "allowedValues", Expression: `["A","B"]`},
+	}, vap.Spec.Variables)
+	require.Len(t, vap.Spec.Validations, 1)
+	assert.Equal(t, "object.spec.containers.all(c, c.image in variables.allowedImages)", vap.Spec.Validations[0].Expression)
+	assert.Equal(t, "'value ' + string('x' in variables.allowedValues)", vap.Spec.Validations[0].MessageExpression)
+}
+
+func TestBuildValidatingAdmissionPolicy_RewritesExceptionReferencesInAllFields(t *testing.T) {
+	t.Parallel()
+	vpol := &policiesv1beta1.ValidatingPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "deny-privileged", UID: "vpol-uid"},
+		Spec: policiesv1beta1.ValidatingPolicySpec{
+			MatchConstraints: &admissionregistrationv1.MatchResources{},
+			Variables: []admissionregistrationv1.Variable{
+				{Name: "allowed", Expression: "exceptions.allowedImages"},
+			},
+			MatchConditions: []admissionregistrationv1.MatchCondition{
+				{Name: "has-allowed-image", Expression: "object.spec.image in exceptions.allowedImages"},
+			},
+			Validations: []admissionregistrationv1.Validation{
+				{
+					Expression:        "object.spec.image in exceptions.allowedImages",
+					MessageExpression: "'allowed: ' + string(object.spec.image in exceptions.allowedImages)",
+				},
+			},
+			AuditAnnotations: []admissionregistrationv1.AuditAnnotation{
+				{Key: "allowed-image", ValueExpression: "object.spec.image in exceptions.allowedImages ? 'yes' : 'no'"},
+			},
+		},
+	}
+	snapshot := vpol.DeepCopy()
+	exception := engineapi.NewCELPolicyException(&policiesv1beta1.PolicyException{
+		ObjectMeta: metav1.ObjectMeta{Name: "allow-nginx"},
+		Spec:       policiesv1beta1.PolicyExceptionSpec{Images: []string{"nginx"}},
+	})
+	vap := &admissionregistrationv1.ValidatingAdmissionPolicy{ObjectMeta: metav1.ObjectMeta{Name: "vpol-deny-privileged"}}
+
+	require.NoError(t, BuildValidatingAdmissionPolicy(nil, vap, engineapi.NewValidatingPolicy(vpol), []engineapi.GenericException{exception}))
+
+	assert.Equal(t, []admissionregistrationv1.Variable{
+		{Name: "allowedImages", Expression: `["nginx"]`},
+		{Name: "allowed", Expression: "variables.allowedImages"},
+	}, vap.Spec.Variables)
+	require.Len(t, vap.Spec.MatchConditions, 1)
+	assert.Equal(t, "object.spec.image in variables.allowedImages", vap.Spec.MatchConditions[0].Expression)
+	require.Len(t, vap.Spec.Validations, 1)
+	assert.Equal(t, "object.spec.image in variables.allowedImages", vap.Spec.Validations[0].Expression)
+	assert.Equal(t, "'allowed: ' + string(object.spec.image in variables.allowedImages)", vap.Spec.Validations[0].MessageExpression)
+	require.Len(t, vap.Spec.AuditAnnotations, 1)
+	assert.Equal(t, "object.spec.image in variables.allowedImages ? 'yes' : 'no'", vap.Spec.AuditAnnotations[0].ValueExpression)
+	assert.Equal(t, snapshot, vpol, "building a VAP must not mutate the source policy")
+}
+
 func scopedMutatingPolicyFixture() *policiesv1beta1.MutatingPolicy {
 	exact := admissionregistrationv1.Exact
 	namespaced := admissionregistrationv1.NamespacedScope
